@@ -45,6 +45,8 @@ test.skipIf(!enabled)(
 					SIDETONE_NOTIFY: "all",
 					SIDETONE_DETAIL: "full",
 					SIDETONE_MIN_UPDATE_MS: "250",
+					SIDETONE_TITLE: "omp-test",
+					SIDETONE_PROJECT: "omp-test",
 				},
 				stdout: "pipe",
 				stderr: "pipe",
@@ -93,7 +95,20 @@ test.skipIf(!enabled)(
 				request => request.method === "POST" && request.path === "/hooks/whk_test",
 			);
 			expect(notification).toBeDefined();
-			expect(notification!.body.project).toBe("omp");
+			expect(notification!.body.project).toBe("omp-test");
+
+			const turnNotification = mock.requests.find(
+				request =>
+					request.method === "POST" &&
+					request.path === "/hooks/whk_test" &&
+					typeof request.body.summary === "string" &&
+					request.body.summary.includes("Turn"),
+			);
+			expect(turnNotification).toBeDefined();
+			expect(turnNotification!.body.summary).toMatch(/^Turn \d+ (complete|finished with errors)/);
+			expect(turnNotification!.body.summary).not.toContain("omp: ");
+			expect(turnNotification!.body.body).toContain("omp-test · ");
+			expect(turnNotification!.body.body).not.toContain("\x1b");
 		} finally {
 			mock.stop();
 		}

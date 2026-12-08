@@ -40,7 +40,10 @@ Alternatives: `omp --extension ./omp-sidetone`, or symlink the checkout to `~/.o
    ```text
    /sidetone status
    /sidetone test
+   /sidetone test-activity
    ```
+
+   `test-activity` reports when no iPhone has registered for Live Activities, which is a separate capability from push notifications.
 
 ## What the Live Activity shows
 
@@ -80,6 +83,8 @@ The Activity API exposes one `status` line and one `detail` line, not an array. 
 - a model fallback
 - retries exhausted, compaction failure, a disabled credential
 
+Notifications are composed for display, not dumped raw. The banner/list uses a concise summary such as `Turn 3 complete · 1m 20s · 4 tools`; the detail view uses the assistant's last line or the error excerpt, then a footer like `omp-dooku · omp-sidetone`. ANSI/control bytes and stack frames are stripped, tool names are humanized (`Bash`, `Web search`, `Subagent`), and code fences are removed from previews.
+
 `SIDETONE_NOTIFY=all` adds session start, recovery/success transitions, compaction, context clear, and todo reminders. `off` disables notifications while keeping the Live Activity. Tool-error notifications are throttled to one per 8 seconds; lifecycle (`all`) notices share a one-second guard, while important alerts are not coalesced client-side.
 
 ## Commands
@@ -88,6 +93,7 @@ The Activity API exposes one `status` line and one `detail` line, not an array. 
 | --- | --- |
 | `/sidetone` or `/sidetone status` | show webhook, modes, activity id, and current state |
 | `/sidetone test` | send a real test notification |
+| `/sidetone test-activity` | start a test Live Activity and report whether a capable iPhone accepted it |
 | `/sidetone webhook <url>` | validate and save the webhook URL, then reconnect |
 | `/sidetone notify important\|all\|off` | change notification level and persist it |
 | `/sidetone detail full\|safe` | change detail level and persist it |
@@ -115,6 +121,7 @@ The config file is written with mode `0600`; the webhook URL is a credential, so
 - **One Live Activity per device.** If another app's activity is active, Sidetone returns `409 ACTIVE_ACTIVITY_CONFLICT`; this extension does not displace it and notifications still work. If the blocking activity is this extension's own, it adopts the returned `activityId` and updates it.
 - **Bounded chatter.** Card updates are coalesced and sent at most once per `SIDETONE_MIN_UPDATE_MS` (default 1.5 s); notifications have their own throttle. A 429 is retried with the server's `Retry-After`.
 - **No remote approvals.** Approval, question, and plan-review events are surfaced as notifications and card states, but answers stay in omp.
+- **Live Activity capability.** A working push notification does not prove Live Activities are registered. Sidetone needs an iPhone build that has registered a push-to-start token (iOS 17.2+ for push-to-start, and **Settings → Sidetone → Live Activities** enabled). If no device accepts the start, the API returns `accepted: 0`; the extension warns and keeps sending notifications. Open the updated Sidetone app once, then run `/sidetone test-activity`.
 - **One monitor.** Only the main agent drives the card; subagent sessions do not start competing activities. Their work is visible through `task` calls, job status, and tool events in the main session.
 
 ## Development
@@ -126,4 +133,4 @@ bun run typecheck
 SIDETONE_E2E=1 bun test test/e2e.test.ts
 ```
 
-The end-to-end test starts a local mock webhook, runs `omp -p` with this package and a fixture that sets a `CI build 42%` status, then asserts the Live Activity start, the `42%` update, the notification, and the `Session closed` end request.
+The end-to-end test starts a local mock webhook, runs `omp -p` with this package and a fixture that sets `CI build 42%` and `Tests 3/5` statuses, then asserts the Live Activity start, the combined status update, a clean turn notification, and the `Session closed` end request.

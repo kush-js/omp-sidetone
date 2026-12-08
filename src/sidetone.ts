@@ -121,6 +121,7 @@ export interface ActivityControllerOptions {
 	minUpdateIntervalMs?: number;
 	schedule?: (callback: () => void, delayMs: number) => { cancel(): void };
 	log?: (message: string, error?: unknown) => void;
+	onUnavailable?: (message: string) => void;
 }
 
 interface TimerHandle {
@@ -165,6 +166,7 @@ export class ActivityController {
 	readonly #minUpdateIntervalMs: number;
 	readonly #schedule: (callback: () => void, delayMs: number) => TimerHandle;
 	readonly #log: (message: string, error?: unknown) => void;
+	readonly #onUnavailable: (message: string) => void;
 
 	#desired: ActivityBody | undefined;
 	#startPayload: ActivityBody | undefined;
@@ -195,6 +197,7 @@ export class ActivityController {
 				return { cancel: () => clearTimeout(timer) };
 			});
 		this.#log = options.log ?? (() => {});
+		this.#onUnavailable = options.onUnavailable ?? (() => {});
 	}
 
 	get activityId(): string | undefined {
@@ -403,6 +406,16 @@ export class ActivityController {
 				oneLine(`omp-${this.#key}-start-${this.#startAttempt}`, 200),
 			);
 			if (response.status === 201 || response.status === 200) {
+				const accepted = typeof response.body.accepted === "number" ? response.body.accepted : 1;
+				const status = typeof response.body.status === "string" ? response.body.status : "active";
+				if (accepted === 0 || status === "failed") {
+					const message =
+						typeof response.body.message === "string" && response.body.message
+							? response.body.message
+							: "No Live Activity-capable iPhone accepted the request.";
+					this.#unavailable(message);
+					return "disabled";
+				}
 				const activityId = response.body.activityId;
 				if (typeof activityId !== "string" || !activityId) {
 					this.#disable("Sidetone start response did not include an activityId");
@@ -472,5 +485,13 @@ export class ActivityController {
 		this.#disabled = true;
 		this.#clearTimer();
 		this.#log(message, error);
+	}
+
+	#unavailable(message: string): void {
+		if (this.#disabled) return;
+		this.#disabled = true;
+		this.#clearTimer();
+		this.#log(`Sidetone Live Activity unavailable: ${message}`);
+		this.#onUnavailable(message);
 	}
 }

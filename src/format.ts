@@ -36,6 +36,39 @@ export function lastLine(value: unknown, max = 240): string {
 	return oneLine(lines.at(-1) ?? "", max);
 }
 
+const TOOL_NAMES: Record<string, string> = {
+	apply_patch: "Patch",
+	ask: "Question",
+	ask_user: "Question",
+	ast_edit: "Refactor",
+	ast_grep: "Code search",
+	bash: "Bash",
+	browser: "Browser",
+	edit: "Edit",
+	eval: "Eval",
+	glob: "Find files",
+	grep: "Search",
+	lsp: "LSP",
+	read: "Read",
+	task: "Subagent",
+	todo: "Todos",
+	web_search: "Web search",
+	write: "Write",
+};
+
+export function prettyToolName(value: string): string {
+	const key = value.trim();
+	if (!key) return "Tool";
+	const mapped = TOOL_NAMES[key.toLowerCase()];
+	if (mapped) return mapped;
+	const base = key
+		.replace(/^mcp__/i, "")
+		.replace(/[_-]+/g, " ")
+		.trim();
+	if (!base) return "Tool";
+	return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
 export interface StatusItem {
 	text: string;
 	priority: number;
@@ -164,47 +197,48 @@ export function describeToolCall(
 
 	switch (toolName) {
 		case "bash":
-			return { status: "Running command", detail: visible(input.command) };
+			return { status: "Bash", detail: visible(input.command) };
 		case "read":
-			return { status: "Reading", detail: visible(path) };
+			return { status: "Read", detail: visible(path) };
 		case "edit":
+			return { status: "Edit", detail: visible(path) };
 		case "apply_patch":
-			return { status: "Editing", detail: visible(path) };
+			return { status: "Patch", detail: visible(path) };
 		case "write":
-			return { status: "Writing", detail: visible(path) };
+			return { status: "Write", detail: visible(path) };
 		case "grep":
 			return {
-				status: "Searching",
+				status: "Search",
 				detail: safe ? null : oneLine([input.pattern, input.path].filter(Boolean).join(" in "), 240) || null,
 			};
 		case "glob":
-			return { status: "Finding files", detail: visible(input.pattern) };
+			return { status: "Find files", detail: visible(input.pattern) };
 		case "ast_grep":
 		case "ast_edit":
-			return { status: "Refactoring", detail: visible(input.pattern ?? input.query ?? path) };
+			return { status: "Refactor", detail: visible(input.pattern ?? input.query ?? path) };
 		case "web_search":
-			return { status: "Searching the web", detail: visible(input.query) };
+			return { status: "Web search", detail: visible(input.query) };
 		case "lsp":
 			return {
-				status: "Asking LSP",
+				status: "LSP",
 				detail: safe ? null : oneLine([input.action, path].filter(Boolean).join(" · "), 240) || null,
 			};
 		case "eval":
-			return { status: "Running code", detail: visible(input.code ?? input.language) };
+			return { status: "Eval", detail: visible(input.code ?? input.language) };
 		case "task":
-			return { status: "Delegating", detail: safe ? null : taskDescription(input) || null };
+			return { status: "Subagent", detail: safe ? null : taskDescription(input) || null };
 		case "todo":
-			return { status: "Updating todos", detail: null };
+			return { status: "Todos", detail: null };
 		case "ask":
 		case "ask_user":
 		case "question":
-			return { status: "Waiting for answer", detail: safe ? null : questionText(input) || null };
+			return { status: "Question", detail: safe ? null : questionText(input) || null };
 		case "browser":
-			return { status: "Using browser", detail: visible(input.action ?? input.url) };
+			return { status: "Browser", detail: visible(input.action ?? input.url) };
 		default: {
 			const detail =
 				input.intent ?? input.description ?? input.command ?? input.query ?? input.pattern ?? path ?? input.action;
-			return { status: oneLine(`Running ${toolName}`, 60), detail: visible(detail) };
+			return { status: oneLine(prettyToolName(toolName), 60), detail: visible(detail) };
 		}
 	}
 }

@@ -19,9 +19,11 @@ import {
 	todoPhasesFromEntry,
 	todoProgressLine,
 	joinStatusBoard,
+	prettyToolName,
 	type StatusItem,
 	type TodoSummary,
 } from "./format";
+import { cleanNotificationText, errorExcerpt, formatNotification, prettyPreview } from "./notify";
 import { ActivityController, SidetoneClient, type ActivityState, type ActivitySymbol } from "./sidetone";
 import { asObject } from "./value";
 
@@ -153,6 +155,9 @@ class Monitor {
 						return { cancel: () => ctx.clearTimer(timer) };
 					},
 					log: (message, error) => logWarning(pi, message, error),
+					onUnavailable: message => {
+						if (ctx.hasUI) ctx.ui.notify(`Sidetone Live Activity unavailable: ${oneLine(message, 240)}`, "warning");
+					},
 				});
 			} catch (error) {
 				this.#configError = error;
@@ -200,7 +205,7 @@ class Monitor {
 			}
 		}, 5000);
 		if (this.#cfg.notify === "all") {
-			this.#notify("session-start", `Session started in ${this.#project}`, "omp session started", "all");
+			this.#notifyEvent("session-start", "all", "Session started", { meta: [this.#project] });
 		}
 	}
 
@@ -276,12 +281,9 @@ class Monitor {
 			this.#enterPhase("question", "Waiting for answer");
 			this.#blocker = question || "The agent is waiting for your answer";
 			this.#action = question || null;
-			this.#notify(
-				`question-${toolCallId}`,
-				`omp is waiting for an answer in ${this.#project}${question ? `\n${question}` : ""}`,
-				"omp: waiting for your answer",
-				"important",
-			);
+			this.#notifyEvent(`question-${toolCallId}`, "important", "Waiting for your answer", {
+				detail: question || null,
+			});
 			this.#sync();
 			return;
 		}
@@ -289,7 +291,7 @@ class Monitor {
 		const copy = describeToolCall(toolName, event.args, this.#safe());
 		const intent = typeof event.intent === "string" ? oneLine(event.intent, 240) : "";
 		this.#enterPhase("working", "Working");
-		this.#action = copy.detail ? `${copy.status}: ${copy.detail}` : intent || copy.status;
+		this.#action = copy.detail ? `${copy.status} · ${copy.detail}` : intent || copy.status;
 		this.#sync();
 	}
 
@@ -332,22 +334,20 @@ class Monitor {
 			this.#turnHadError = true;
 			const error = this.#safe() ? "" : oneLine(textFromContent(event.content), 240);
 			this.#enterPhase("error", "Tool failed");
-			this.#action = error ? `${toolName}: ${error}` : toolName;
+			this.#action = error ? `${prettyToolName(toolName)} failed · ${error}` : `${prettyToolName(toolName)} failed`;
 			if (Date.now() - this.#lastToolErrorNotificationAt >= 8000) {
 				this.#lastToolErrorNotificationAt = Date.now();
-				this.#notify(
-					`tool-error-${toolCallId}`,
-					`Tool ${toolName} failed in ${this.#project}${error ? `\n${error}` : ""}`,
-					`omp: ${toolName} failed`,
-					"important",
-				);
+				this.#notifyEvent(`tool-error-${toolCallId}`, "important", `${prettyToolName(toolName)} failed`, {
+					detail: this.#safe() ? null : errorExcerpt(event.content, 600),
+					meta: [this.#project],
+				});
 			}
 			this.#sync();
 			return;
 		}
 
 		this.#enterPhase("working", "Thinking");
-		this.#action = `${toolName} finished`;
+		this.#action = `${prettyToolName(toolName)} finished`;
 		this.#sync();
 	}
 
@@ -380,12 +380,10 @@ class Monitor {
 		this.#enterPhase("working", succeeded ? "Fallback succeeded" : "Falling back");
 		this.#action = oneLine([from, to].filter(Boolean).join(" → "), 240) || null;
 		if (!succeeded) {
-			this.#notify(
-				`fallback-${from}-${to}-${Date.now()}`,
-				`Model fallback in ${this.#project}${from || to ? `: ${from || "?"} → ${to || "?"}` : ""}${reason ? `\n${reason}` : ""}`,
-				"omp: model fallback",
-				"important",
-			);
+			this.#notifyEvent(`fallback-${from}-${to}-${Date.now()}`, "important", "Model fallback", {
+				detail: this.#safe() ? null : reason,
+				meta: from || to ? [`${from || "?"} → ${to || "?"}`] : [],
+			});
 		}
 		this.#sync();
 	}
@@ -409,7 +407,7 @@ class Monitor {
 						? value.id
 						: "";
 		this.#enterPhase("working", "Rule triggered");
-		this.#action = this.#safe() ? null : rule || "A TTSR rule matched this turn";
+		this.#action = this.#safe() ? null : rule ? `Rule · ${rule}` : "A TTSR rule matched this turn";
 		this.#sync();
 	}
 
@@ -421,7 +419,7 @@ class Monitor {
 		const now = Date.now();
 		if (now - this.#lastMcpSync < 2000) return;
 		this.#lastMcpSync = now;
-		this.#action = `MCP ${server}: ${method}`;
+		this.#action = `MCP · ${server} · ${method.replace(/^notifications\//, "").replace(/[_/]+/g, " ")}`;
 		this.#sync();
 	}
 
@@ -461,23 +459,18 @@ class Monitor {
 
 		const preview = lastAssistantPreview(event.messages, this.#safe());
 		const duration = this.#agentStartedAt ? Date.now() - this.#agentStartedAt : 0;
+		const turn = this.#turnIndex || 1;
 		this.#enterPhase("idle", "Idle");
 		this.#action = preview ?? "Turn complete";
-		const lines = [
-			this.#turnHadError
-				? `Turn ${this.#turnIndex || 1} finished with errors in ${this.#project}`
-				: `Turn ${this.#turnIndex || 1} finished in ${this.#project}`,
-		];
-		const meta = [duration > 0 ? formatDuration(duration) : "", this.#toolsThisTurn ? `${this.#toolsThisTurn} tools` : ""]
-			.filter(Boolean)
-			.join(" · ");
-		if (meta) lines.push(meta);
-		if (preview) lines.push(preview);
-		this.#notify(
-			`turn-${this.#turnIndex || 1}`,
-			lines.join("\n"),
-			preview ? oneLine(preview, 160) : "omp finished a turn",
+		const meta = [
+			duration > 0 ? formatDuration(duration) : "",
+			this.#toolsThisTurn ? `${this.#toolsThisTurn} ${this.#toolsThisTurn === 1 ? "tool" : "tools"}` : "",
+		].filter(Boolean);
+		this.#notifyEvent(
+			`turn-${turn}`,
 			"important",
+			this.#turnHadError ? `Turn ${turn} finished with errors` : `Turn ${turn} complete`,
+			{ detail: prettyPreview(preview), meta },
 		);
 		this.#completedTurn = true;
 		this.#agentStartedAt = null;
@@ -487,17 +480,17 @@ class Monitor {
 	onRetryStart(event: { attempt?: unknown; maxAttempts?: unknown; delayMs?: unknown; errorMessage?: unknown }): void {
 		const attempt = typeof event.attempt === "number" ? event.attempt : 1;
 		const maxAttempts = typeof event.maxAttempts === "number" ? event.maxAttempts : attempt;
-		const delay = typeof event.delayMs === "number" ? ` in ${Math.max(1, Math.round(event.delayMs / 1000))}s` : "";
-		const error = this.#safe() ? "" : oneLine(event.errorMessage, 240);
+		const safe = this.#safe();
+		const delayLabel =
+			typeof event.delayMs === "number" ? `in ${Math.max(1, Math.round(event.delayMs / 1000))}s` : "";
+		const error = safe ? "" : oneLine(event.errorMessage, 240);
 		this.#enterPhase("working", `Retrying ${attempt}/${maxAttempts}`);
-		this.#action = error ? `${error}${delay}` : `Retrying${delay}`;
+		this.#action = error ? `${error}${delayLabel ? ` ${delayLabel}` : ""}` : `Retrying${delayLabel ? ` ${delayLabel}` : ""}`;
 		if (attempt === 1) {
-			this.#notify(
-				`retry-${attempt}-${Math.floor(Date.now() / 1000)}`,
-				`Request failed in ${this.#project}; retrying${delay}${error ? `\n${error}` : ""}`,
-				"omp: retrying request",
-				"important",
-			);
+			this.#notifyEvent(`retry-${attempt}-${Math.floor(Date.now() / 1000)}`, "important", `Retrying ${attempt}/${maxAttempts}`, {
+				detail: safe ? null : errorExcerpt(event.errorMessage, 600),
+				meta: delayLabel ? [delayLabel] : [],
+			});
 		}
 		this.#sync();
 	}
@@ -507,23 +500,24 @@ class Monitor {
 			const attempt = typeof event.attempt === "number" ? event.attempt : 1;
 			this.#enterPhase("working", "Recovered");
 			this.#action = `Succeeded on attempt ${attempt}`;
-			this.#notify(
-				`retry-recovered-${attempt}-${Date.now()}`,
-				`Recovered in ${this.#project} on attempt ${attempt}.`,
-				"omp: request recovered",
-				"all",
-			);
+			this.#notifyEvent(`retry-recovered-${attempt}-${Date.now()}`, "all", "Request recovered", {
+				meta: [`attempt ${attempt}`],
+			});
 			this.#sync();
 			return;
 		}
-		const error = this.#safe() ? "" : oneLine(event.finalError, 240);
+		const safe = this.#safe();
+		const error = safe ? "" : oneLine(event.finalError, 240);
 		this.#enterPhase("error", "Retries exhausted");
 		this.#action = error || "The request kept failing";
-		this.#notify(
+		this.#notifyEvent(
 			`retry-exhausted-${Math.floor(Date.now() / 1000)}`,
-			`Retries exhausted in ${this.#project}${error ? `\n${error}` : ""}`,
-			"omp: retries exhausted",
 			"important",
+			"Retries exhausted",
+			{
+				detail: safe ? null : errorExcerpt(event.finalError, 600),
+				meta: typeof event.attempt === "number" ? [`after ${event.attempt} attempts`] : [],
+			},
 		);
 		this.#sync();
 	}
@@ -544,24 +538,21 @@ class Monitor {
 		if (typeof event.errorMessage === "string" && event.errorMessage && event.aborted !== true) {
 			this.#enterPhase("error", "Compaction failed");
 			this.#action = this.#safe() ? null : oneLine(event.errorMessage, 240);
-			this.#notify(
+			this.#notifyEvent(
 				`compaction-failed-${Math.floor(Date.now() / 1000)}`,
-				`Context compaction failed in ${this.#project}${this.#safe() ? "" : `\n${oneLine(event.errorMessage, 400)}`}`,
-				"omp: compaction failed",
 				"important",
+				"Context compaction failed",
+				{ detail: this.#safe() ? null : errorExcerpt(event.errorMessage, 600) },
 			);
 			this.#sync();
 			return;
 		}
 		this.#enterPhase("working", event.skipped === true ? "Compaction skipped" : "Context compacted");
 		this.#action = null;
-		this.#notify(
+		this.#notifyEvent(
 			`compacted-${typeof event.action === "string" ? event.action : "manual"}-${Date.now()}`,
-			event.skipped === true
-				? `Context compaction was skipped in ${this.#project}.`
-				: `Context compacted in ${this.#project}.`,
-			"omp: context compacted",
 			"all",
+			event.skipped === true ? "Compaction skipped" : "Context compacted",
 		);
 		this.#sync();
 	}
@@ -576,7 +567,7 @@ class Monitor {
 		this.#enterPhase("idle", "Context cleared");
 		this.#action = null;
 		this.#refreshTodos();
-		this.#notify(`cleared-${Date.now()}`, `Context cleared in ${this.#project}.`, "omp: context cleared", "all");
+		this.#notifyEvent(`cleared-${Date.now()}`, "all", "Context cleared");
 		this.#sync();
 	}
 
@@ -592,13 +583,11 @@ class Monitor {
 		const approvalId =
 			typeof value?.approvalId === "string" ? value.approvalId : typeof value?.toolCallId === "string" ? value.toolCallId : "";
 		this.#enterPhase("blocked", "Approval needed");
-		this.#blocker = oneLine(`${toolName}${promptText ? `: ${promptText}` : ""}`, 240);
-		this.#notify(
-			`approval-${approvalId}`,
-			`omp needs approval in ${this.#project}\n${this.#blocker}`,
-			`omp: approve ${toolName}`,
-			"important",
-		);
+		this.#blocker = oneLine(`${prettyToolName(toolName)}${promptText ? ` · ${promptText}` : ""}`, 240);
+		this.#notifyEvent(`approval-${approvalId}`, "important", "Approval needed", {
+			detail: this.#safe() ? null : promptText,
+			meta: [prettyToolName(toolName)],
+		});
 		this.#sync();
 	}
 
@@ -608,7 +597,7 @@ class Monitor {
 		const toolName = typeof value?.toolName === "string" ? value.toolName : "tool";
 		this.#blocker = null;
 		this.#enterPhase("working", approved ? "Approval granted" : "Approval denied");
-		this.#action = approved ? `${toolName} approved` : `${toolName} denied`;
+		this.#action = approved ? `${prettyToolName(toolName)} approved` : `${prettyToolName(toolName)} denied`;
 		this.#sync();
 	}
 
@@ -617,12 +606,12 @@ class Monitor {
 		const provider = typeof value?.provider === "string" ? value.provider : "provider";
 		const cause = this.#safe() ? "" : oneLine(value?.disabledCause, 240);
 		this.#enterPhase("error", "Credential disabled");
-		this.#action = cause ? `${provider}: ${cause}` : provider;
-		this.#notify(
+		this.#action = cause ? `${prettyToolName(provider)} · ${cause}` : prettyToolName(provider);
+		this.#notifyEvent(
 			`credential-disabled-${provider}-${Date.now()}`,
-			`A credential was disabled for ${provider} in ${this.#project}${cause ? `\n${cause}` : ""}`,
-			`omp: ${provider} credential disabled`,
 			"important",
+			`${prettyToolName(provider)} credential disabled`,
+			{ detail: this.#safe() ? null : errorExcerpt(value?.disabledCause, 600) },
 		);
 		this.#sync();
 	}
@@ -630,11 +619,17 @@ class Monitor {
 	onTodoReminder(): void {
 		this.#refreshTodos();
 		if (this.#todos?.total) {
-			this.#notify(
+			this.#notifyEvent(
 				`todo-reminder-${this.#todos.completed}-${this.#todos.total}-${Date.now()}`,
-				`${this.#todos.completed}/${this.#todos.total} todos complete in ${this.#project}.`,
-				"omp: todos still open",
 				"all",
+				"Todos still open",
+				{
+					detail: this.#safe() ? null : this.#todos.active,
+					meta: [
+						`${this.#todos.completed}/${this.#todos.total} complete`,
+						this.#todos.blocked > 0 ? `${this.#todos.blocked} blocked` : "",
+					].filter(Boolean),
+				},
 			);
 		}
 		this.#sync();
@@ -646,12 +641,9 @@ class Monitor {
 		this.#enterPhase("question", "Plan review");
 		this.#blocker = this.#safe() ? "Plan review awaiting a choice" : title;
 		const reviewId = typeof value?.reviewId === "string" ? value.reviewId : String(Date.now());
-		this.#notify(
-			`plan-review-${reviewId}`,
-			`omp is waiting for a plan review in ${this.#project}\n${this.#safe() ? "Open the session to choose." : title}`,
-			"omp: plan review",
-			"important",
-		);
+		this.#notifyEvent(`plan-review-${reviewId}`, "important", "Plan review needed", {
+			detail: this.#safe() ? "Open the session to choose." : title,
+		});
 		this.#sync();
 	}
 
@@ -699,25 +691,26 @@ class Monitor {
 		const status = oneLine(statusParts.join(" · "), 60);
 
 		const items: StatusItem[] = [];
+		const actionText = this.#action ? cleanNotificationText(this.#action, 240) : "";
 		if (phase === "blocked" || phase === "question") {
 			items.push({
 				text: blockedByTodos
-					? this.#todos?.blockedTask ?? "Todos are blocked"
-					: this.#blocker ?? this.#action ?? "Waiting for attention",
+					? cleanNotificationText(this.#todos?.blockedTask ?? "Todos are blocked", 160)
+					: cleanNotificationText(this.#blocker ?? this.#action ?? "Waiting for attention", 240),
 				priority: 0,
 			});
-		} else if (this.#action) {
-			items.push({ text: this.#action, priority: 10 });
+		} else if (actionText) {
+			items.push({ text: actionText, priority: 10 });
 		}
 		const todoLine = todoProgressLine(this.#todos);
-		if (todoLine) items.push({ text: todoLine, priority: 15 });
+		if (todoLine) items.push({ text: cleanNotificationText(todoLine, 160), priority: 15 });
 		for (const status of this.#externalStatuses.values()) {
 			items.push({ text: status, priority: 20 });
 		}
-		if (this.#workingMessage && this.#workingMessage !== this.#action) {
-			items.push({ text: this.#workingMessage, priority: 25 });
+		if (this.#workingMessage && this.#workingMessage !== actionText) {
+			items.push({ text: cleanNotificationText(this.#workingMessage, 160), priority: 25 });
 		}
-		if (this.#jobText) items.push({ text: this.#jobText, priority: 30 });
+		if (this.#jobText) items.push({ text: cleanNotificationText(this.#jobText, 160), priority: 30 });
 		if (this.#modeText) items.push({ text: this.#modeText, priority: 40 });
 		if (this.#contextText) items.push({ text: this.#contextText, priority: 50 });
 		const detail = joinStatusBoard(items);
@@ -757,6 +750,20 @@ class Monitor {
 		};
 	}
 
+	#footer(): string {
+		return [this.#cfg.title, this.#project].filter(Boolean).join(" · ");
+	}
+
+	#notifyEvent(
+		kind: string,
+		level: "important" | "all",
+		headline: string,
+		options: { detail?: string | null; meta?: string[] } = {},
+	): void {
+		const copy = formatNotification(headline, { ...options, footer: this.#footer() });
+		this.#notify(kind, copy.body, copy.summary, level);
+	}
+
 	#notify(kind: string, body: string, summary: string, level: "important" | "all"): void {
 		const client = this.#client;
 		if (!client || this.#cfg.disabled) return;
@@ -765,14 +772,14 @@ class Monitor {
 		const now = Date.now();
 		if (level === "all" && now - this.#lastNotificationAt < 1000) return;
 		this.#lastNotificationAt = now;
-		const text = body.trim();
+		const text = cleanNotificationText(body, 8000);
 		if (!text) return;
 		void client
 			.notify(
 				{
 					title: oneLine(this.#cfg.title, 80),
-					body: text.slice(0, 4000),
-					summary: oneLine(summary, 500),
+					body: text,
+					summary: oneLine(cleanNotificationText(summary, 500), 500) || "omp",
 					project: oneLine(this.#cfg.project, 80),
 					bodyFormat: "text",
 				},
@@ -1070,6 +1077,44 @@ export default function sidetoneExtension(pi: ExtensionAPI): void {
 						);
 					} catch (error) {
 						ctx.ui.notify(`Sidetone test failed: ${errorMessage(error)}`, "error");
+					}
+					return;
+				}
+				case "test-activity": {
+					const cfg = loadConfig();
+					if (!cfg.webhookUrl) {
+						ctx.ui.notify("Sidetone has no webhook URL configured.", "warning");
+						return;
+					}
+					try {
+						const key = `omp-test-${Date.now()}`;
+						const client = new SidetoneClient(normalizeWebhookUrl(cfg.webhookUrl));
+						const response = await client.startActivity(
+							{
+								title: cfg.title,
+								status: "Test activity",
+								detail: "This is a test Live Activity from omp. Dismiss it whenever you like.",
+								symbol: "terminal",
+								style: "standard",
+								accentColor: COLORS.working,
+								key,
+								expiresInSeconds: 3600,
+								staleAfterSeconds: 3600,
+							},
+							key,
+						);
+						const accepted = typeof response.body.accepted === "number" ? response.body.accepted : 0;
+						const message = typeof response.body.message === "string" ? response.body.message : "";
+						if (response.status >= 200 && response.status < 300 && accepted > 0) {
+							ctx.ui.notify("Test Live Activity sent. Check your Lock Screen or Dynamic Island.", "info");
+						} else {
+							ctx.ui.notify(
+								`Live Activity failed${message ? `: ${message}` : ` (${response.status})`}. Open the Sidetone iPhone app and enable Live Activities.`,
+								"warning",
+							);
+						}
+					} catch (error) {
+						ctx.ui.notify(`Live Activity test failed: ${errorMessage(error)}`, "error");
 					}
 					return;
 				}

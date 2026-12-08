@@ -103,6 +103,40 @@ test("adopts the activity returned by an active-activity conflict", async () => 
 	}
 });
 
+test("marks the activity unavailable when no device accepts it", async () => {
+	let unavailable = "";
+	const mock = mockWebhook(() =>
+		Response.json(
+			{
+				ok: true,
+				activityId: "act_none",
+				status: "failed",
+				accepted: 0,
+				failed: 1,
+				message: "No Live Activity-capable iOS devices accepted the request.",
+			},
+			{ status: 201 },
+		),
+	);
+	try {
+		const activity = new ActivityController(new SidetoneClient(mock.webhookUrl), {
+			key: "session-unavailable",
+			minUpdateIntervalMs: 0,
+			onUnavailable: message => {
+				unavailable = message;
+			},
+		});
+		activity.set({ title: "omp · demo", status: "Working" });
+		await activity.flush();
+		expect(unavailable).toContain("No Live Activity-capable");
+		expect(activity.active).toBe(false);
+		expect(activity.activityId).toBeUndefined();
+		expect(mock.requests).toHaveLength(1);
+	} finally {
+		mock.stop();
+	}
+});
+
 test("restarts the activity so a dismissed card comes back", async () => {
 	let starts = 0;
 	const mock = mockWebhook(request => {
