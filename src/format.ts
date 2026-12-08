@@ -36,6 +36,32 @@ export function lastLine(value: unknown, max = 240): string {
 	return oneLine(lines.at(-1) ?? "", max);
 }
 
+export interface StatusItem {
+	text: string;
+	priority: number;
+}
+
+/** Pack up to `max` concurrent statuses into one detail line, highest priority first. */
+export function joinStatusBoard(items: StatusItem[], max = 4): string | null {
+	const ordered = items
+		.map((item, index) => ({ ...item, index }))
+		.filter(item => item.text.trim().length > 0)
+		.sort((left, right) => left.priority - right.priority || left.index - right.index);
+	const seen = new Set<string>();
+	const unique: string[] = [];
+	for (const item of ordered) {
+		const text = oneLine(item.text, 80);
+		if (!text || seen.has(text)) continue;
+		seen.add(text);
+		unique.push(text);
+	}
+	if (unique.length === 0) return null;
+	const shown = unique.slice(0, Math.max(1, max));
+	const more = unique.length - shown.length;
+	if (more > 0) shown.push(`+${more} more`);
+	return oneLine(shown.join(" · "), 240);
+}
+
 export function formatDuration(milliseconds: number): string {
 	const seconds = Math.max(0, Math.floor(milliseconds / 1000));
 	if (seconds < 60) return `${seconds}s`;

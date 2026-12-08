@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+	joinStatusBoard,
 	parseProgress,
 	summarizeTodos,
 	todoPhasesFromDetails,
@@ -173,6 +174,21 @@ test("ends an activity even when the start is still in flight", async () => {
 	} finally {
 		mock.stop();
 	}
+});
+
+test("packs concurrent statuses into one detail line", () => {
+	expect(joinStatusBoard([])).toBeNull();
+	expect(
+		joinStatusBoard([
+			{ text: "CI build 42%", priority: 20 },
+			{ text: "Tests 3/5", priority: 20 },
+			{ text: "bash: npm test", priority: 10 },
+			{ text: "Todos 1/5 complete", priority: 15 },
+			{ text: "1 job: build", priority: 30 },
+			{ text: "plan", priority: 40 },
+		]),
+	).toBe("bash: npm test · Todos 1/5 complete · CI build 42% · Tests 3/5 · +2 more");
+	expect(joinStatusBoard([{ text: "same", priority: 1 }, { text: "same", priority: 2 }])).toBe("same");
 });
 
 test("reads progress from status bar text", () => {

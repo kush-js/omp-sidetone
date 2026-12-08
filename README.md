@@ -50,7 +50,7 @@ One card per omp session, styled as a progress card:
 | --- | --- |
 | Title | `omp · <workspace basename>` |
 | Status | `Working 1m 20s`, `Blocked`, `Waiting for answer`, `Retrying 2/5`, `Compacting context`, `Idle 2/5 done` |
-| Detail | Current tool/command, assistant tail, blockers, `1/5 todos complete · 1 blocked · <next task>`, status-bar text, jobs, active modes, high context use |
+| Detail | Up to four concurrent statuses, highest priority first: current tool/command, assistant tail, blockers, todos, status bars, jobs, active modes, high context use; extra statuses collapse into `+N more` |
 | Progress bar | First numeric status-bar / working-message / tool-output value (`CI build 42%`, `3/5 tests`), else async-job completion, else todo completion |
 
 Live state changes update the card: prompt received, thinking, streaming, each tool start/result, tool errors, approvals, questions, plan reviews, retries, compaction, session switch/clear, goal/plan modes, background jobs, and session close.
@@ -66,6 +66,8 @@ omp has no public "read the status line" API. The extension wraps the host's sha
 Statuses set before this extension's `session_start` are not replayed. Status bars drawn with `ctx.ui.setWidget` are not status-line text and are not mirrored.
 
 Todos are read from the canonical `todo` entries on the session branch and from every successful `todo` tool result. The card shows `completed/total todos complete`, blocked count, and the active task.
+
+The Activity API exposes one `status` line and one `detail` line, not an array. The extension keeps the concurrent statuses (`Working`, current tool, status-bar keys, todos, jobs, modes, context use) and packs the four highest-priority ones into `detail`, separated by ` · `. Additional statuses appear as `+N more`; `/sidetone status` prints the full packed line.
 
 ## Notifications
 

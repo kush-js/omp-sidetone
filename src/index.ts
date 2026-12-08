@@ -18,6 +18,8 @@ import {
 	todoPhasesFromDetails,
 	todoPhasesFromEntry,
 	todoProgressLine,
+	joinStatusBoard,
+	type StatusItem,
 	type TodoSummary,
 } from "./format";
 import { ActivityController, SidetoneClient, type ActivityState, type ActivitySymbol } from "./sidetone";
@@ -168,6 +170,10 @@ class Monitor {
 
 	get stateLabel(): string {
 		return this.#buildState().status;
+	}
+
+	get stateDetail(): string | null {
+		return this.#buildState().detail ?? null;
 	}
 
 	start(): void {
@@ -692,27 +698,30 @@ class Monitor {
 		if (this.#todos?.total) statusParts.push(`${this.#todos.completed}/${this.#todos.total} done`);
 		const status = oneLine(statusParts.join(" · "), 60);
 
-		const details: string[] = [];
+		const items: StatusItem[] = [];
 		if (phase === "blocked" || phase === "question") {
-			details.push(
-				blockedByTodos
+			items.push({
+				text: blockedByTodos
 					? this.#todos?.blockedTask ?? "Todos are blocked"
 					: this.#blocker ?? this.#action ?? "Waiting for attention",
-			);
+				priority: 0,
+			});
 		} else if (this.#action) {
-			details.push(this.#action);
+			items.push({ text: this.#action, priority: 10 });
 		}
 		const todoLine = todoProgressLine(this.#todos);
-		if (todoLine) details.push(todoLine);
-		const external = [...this.#externalStatuses.values()].join(" · ");
-		if (external) details.push(external);
-		if (this.#workingMessage && this.#workingMessage !== this.#action) details.push(this.#workingMessage);
-		if (this.#jobText) details.push(this.#jobText);
-		if (this.#modeText) details.push(this.#modeText);
-		if (this.#contextText) details.push(this.#contextText);
+		if (todoLine) items.push({ text: todoLine, priority: 15 });
+		for (const status of this.#externalStatuses.values()) {
+			items.push({ text: status, priority: 20 });
+		}
+		if (this.#workingMessage && this.#workingMessage !== this.#action) {
+			items.push({ text: this.#workingMessage, priority: 25 });
+		}
+		if (this.#jobText) items.push({ text: this.#jobText, priority: 30 });
+		if (this.#modeText) items.push({ text: this.#modeText, priority: 40 });
+		if (this.#contextText) items.push({ text: this.#contextText, priority: 50 });
+		const detail = joinStatusBoard(items);
 
-		const unique = details.filter((value, index) => value.length > 0 && details.indexOf(value) === index);
-		const detail = unique.length > 0 ? oneLine(unique.join(" · "), 240) : null;
 		const progress =
 			this.#externalProgress ??
 			parseProgress(this.#workingMessage ?? "") ??
@@ -1030,7 +1039,10 @@ export default function sidetoneExtension(pi: ExtensionAPI): void {
 						`Monitor: ${monitor?.active ? "active" : paused ? "paused" : cfg.disabled ? "disabled" : "idle"}`,
 					];
 					if (monitor?.activityId) lines.push(`Live Activity: ${monitor.activityId}`);
-					if (monitor?.active) lines.push(`State: ${monitor.stateLabel}`);
+					if (monitor?.active) {
+						lines.push(`State: ${monitor.stateLabel}`);
+						if (monitor.stateDetail) lines.push(`Detail: ${monitor.stateDetail}`);
+					}
 					ctx.ui.notify(lines.join("\n"), "info");
 					return;
 				}

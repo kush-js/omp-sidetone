@@ -77,7 +77,8 @@ test.skipIf(!enabled)(
 				request =>
 					request.method === "PATCH" &&
 					typeof request.body.detail === "string" &&
-					request.body.detail.includes("CI build 42%"),
+					request.body.detail.includes("CI build 42%") &&
+					request.body.detail.includes("Tests 3/5"),
 			);
 			expect(statusUpdate).toBeDefined();
 			expect(statusUpdate!.body.progress).toBeCloseTo(0.42);
