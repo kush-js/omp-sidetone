@@ -172,6 +172,7 @@ export class ActivityController {
 	#started = false;
 	#ended = false;
 	#disabled = false;
+	#restarting = false;
 	#sending: Promise<void> | undefined;
 	#endPromise: Promise<void> | undefined;
 	#timer: TimerHandle | undefined;
@@ -249,6 +250,48 @@ export class ActivityController {
 		await this.#endActivity(timeoutMs);
 	}
 
+	/**
+	 * End the current activity and start a fresh one. Used when a new prompt
+	 * arrives after an idle turn: a card the user dismissed on the phone must
+	 * be started again, because updates to a dismissed card are invisible.
+	 */
+	async restart(state: ActivityState): Promise<void> {
+		if (this.#ended || this.#disabled) return;
+		this.#desired = normalizeState(state);
+		if (!this.#started) {
+			this.#kick();
+			return;
+		}
+		if (this.#restarting) return;
+		this.#restarting = true;
+		const previousId = this.#activityId;
+		const previousState = this.#desired;
+		this.#started = false;
+		this.#activityId = undefined;
+		this.#startPayload = undefined;
+		this.#lastSignature = "";
+		this.#startAttempt++;
+		this.#lastAttempt = 0;
+		try {
+			if (this.#sending) await this.#sending.catch(() => {});
+			if (previousId) {
+				try {
+					await this.#client.endActivity(
+						previousId,
+						{ ...previousState, dismissAfterSeconds: 0 },
+						this.#identifier("reopen-end"),
+						1000,
+					);
+				} catch (error) {
+					this.#log("Sidetone could not close the previous Live Activity", error);
+				}
+			}
+		} finally {
+			this.#restarting = false;
+			if (!this.#ended && !this.#disabled) this.#kick();
+		}
+	}
+
 	#endActivity(timeoutMs: number): Promise<void> {
 		if (!this.#activityId || this.#disabled) return Promise.resolve();
 		this.#endPromise ??= (async () => {
@@ -274,7 +317,7 @@ export class ActivityController {
 	}
 
 	#kick(): void {
-		if (this.#ended || this.#disabled || this.#sending || this.#timer || !this.#desired) return;
+		if (this.#ended || this.#disabled || this.#restarting || this.#sending || this.#timer || !this.#desired) return;
 		if (this.#started && this.#lastSignature === activitySignature(this.#desired)) return;
 		const wait = Math.max(0, this.#minUpdateIntervalMs - (Date.now() - this.#lastAttempt));
 		if (wait > 0) {

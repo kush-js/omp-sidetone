@@ -18,6 +18,8 @@ export interface SidetoneConfig {
 	title: string;
 	/** Minimum gap between Live Activity updates, in milliseconds. */
 	minUpdateIntervalMs: number;
+	/** Reopen the Live Activity on the first prompt of each turn after a completed turn. */
+	reopenOnPrompt: boolean;
 	/** SIDETONE_DISABLED=1 turns the extension off for this process. */
 	disabled: boolean;
 }
@@ -28,6 +30,7 @@ const DEFAULT_CONFIG: SidetoneConfig = {
 	project: "omp",
 	title: "omp",
 	minUpdateIntervalMs: 1500,
+	reopenOnPrompt: true,
 	disabled: false,
 };
 
@@ -72,6 +75,12 @@ export function loadConfig(): SidetoneConfig {
 	const envWebhook = process.env.SIDETONE_WEBHOOK_URL?.trim();
 	const fileWebhook = typeof file.webhookUrl === "string" ? file.webhookUrl.trim() : "";
 	const disabled = process.env.SIDETONE_DISABLED === "1" || process.env.SIDETONE_DISABLED === "true";
+	const reopenValue = process.env.SIDETONE_REOPEN?.trim().toLowerCase();
+	const fileReopen = typeof file.reopenOnPrompt === "boolean" ? file.reopenOnPrompt : DEFAULT_CONFIG.reopenOnPrompt;
+	const reopenOnPrompt =
+		reopenValue === undefined || reopenValue === ""
+			? fileReopen
+			: !["0", "false", "off", "no"].includes(reopenValue);
 
 	return {
 		webhookUrl: envWebhook || fileWebhook || undefined,
@@ -85,6 +94,7 @@ export function loadConfig(): SidetoneConfig {
 			250,
 			60_000,
 		),
+		reopenOnPrompt,
 		disabled,
 	};
 }

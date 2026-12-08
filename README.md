@@ -57,6 +57,8 @@ Live state changes update the card: prompt received, thinking, streaming, each t
 
 The card is ended and dismissed immediately when the session closes (`session_shutdown`), with `dismissAfterSeconds: 0`. Switching, branching, or navigating to another session ends the previous card before starting the new one. A hard kill (`SIGKILL`) cannot run the close handler; the card then expires after eight hours.
 
+If you dismiss the card on your iPhone, the first prompt of the next turn after a completed turn ends the old activity and starts a fresh one, so the card pops back open. Starts carry a notification alert; set `SIDETONE_REOPEN=0` to keep the old card and only update it.
+
 ## Status-bar mirroring
 
 omp has no public "read the status line" API. The extension wraps the host's shared `ctx.ui.setStatus` and `ctx.ui.setWorkingMessage` while the session runs, so status text set by other extensions and commands (CI builds, review commands, indexers, custom monitors) appears in the Live Activity and drives its progress bar when it contains `42%` or `3/5`.
@@ -101,6 +103,7 @@ Environment variables override `sidetone.json`:
 | `SIDETONE_PROJECT` | `omp` | Sidetone inbox project |
 | `SIDETONE_TITLE` | `omp` | notification sender and card title prefix |
 | `SIDETONE_MIN_UPDATE_MS` | `1500` | minimum gap between card updates (250–60000) |
+| `SIDETONE_REOPEN` | `on` | reopen the card on the first prompt after a completed turn; `0`/`off` disables |
 | `SIDETONE_DISABLED` | — | `1`/`true` turns the extension off |
 
 The config file is written with mode `0600`; the webhook URL is a credential, so never commit it.

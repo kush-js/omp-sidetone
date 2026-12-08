@@ -102,6 +102,45 @@ test("adopts the activity returned by an active-activity conflict", async () => 
 	}
 });
 
+test("restarts the activity so a dismissed card comes back", async () => {
+	let starts = 0;
+	const mock = mockWebhook(request => {
+		if (request.path.endsWith("/end")) return Response.json({ ok: true, status: "ended" });
+		if (request.path.endsWith("/live-activities") && request.method === "POST") {
+			starts++;
+			return Response.json({ ok: true, activityId: `act_${starts}`, sequence: 0 }, { status: 201 });
+		}
+		if (request.method === "PATCH") return Response.json({ ok: true, sequence: 1 });
+		return Response.json({ ok: true });
+	});
+
+	try {
+		const activity = new ActivityController(new SidetoneClient(mock.webhookUrl), {
+			key: "session-reopen",
+			minUpdateIntervalMs: 0,
+		});
+		activity.set({ title: "omp · demo", status: "Idle", detail: "Turn complete" });
+		await activity.flush();
+		expect(activity.activityId).toBe("act_1");
+
+		await activity.restart({
+			title: "omp · demo",
+			status: "Working",
+			detail: "Prompt received",
+			progress: null,
+		});
+		await activity.flush();
+
+		expect(mock.requests.filter(request => request.method === "POST" && request.path.endsWith("/live-activities"))).toHaveLength(2);
+		const end = mock.requests.find(request => request.path.endsWith("/end"));
+		expect(end).toBeDefined();
+		expect(end!.body.dismissAfterSeconds).toBe(0);
+		expect(activity.activityId).toBe("act_2");
+	} finally {
+		mock.stop();
+	}
+});
+
 test("ends an activity even when the start is still in flight", async () => {
 	const startReceived = Promise.withResolvers<void>();
 	const releaseStart = Promise.withResolvers<void>();

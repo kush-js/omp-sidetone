@@ -98,6 +98,7 @@ class Monitor {
 	#turnIndex = 0;
 	#toolsThisTurn = 0;
 	#turnHadError = false;
+	#completedTurn = false;
 	#agentStartedAt: number | null = null;
 	#todos: TodoSummary | null = null;
 	#lastTodoRefresh = 0;
@@ -223,11 +224,20 @@ class Monitor {
 
 	onInput(event: { text?: unknown; source?: unknown }): void {
 		if (event.source === "extension") return;
+		const reopen = this.#completedTurn && this.#cfg.reopenOnPrompt;
+		this.#completedTurn = false;
 		this.#turnHadError = false;
 		this.#agentStartedAt = null;
 		this.#enterPhase("working", "Prompt received");
 		this.#action = this.#safe() ? null : oneLine(event.text, 240) || null;
-		this.#sync();
+		if (reopen) {
+			const state = this.#buildState();
+			void this.#activity?.restart(state).catch(error => {
+				logWarning(this.#pi, "Sidetone could not reopen the Live Activity", error);
+			});
+		} else {
+			this.#sync();
+		}
 	}
 
 	onAgentStart(): void {
@@ -463,6 +473,7 @@ class Monitor {
 			preview ? oneLine(preview, 160) : "omp finished a turn",
 			"important",
 		);
+		this.#completedTurn = true;
 		this.#agentStartedAt = null;
 		this.#sync();
 	}
